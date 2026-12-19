@@ -112,6 +112,75 @@ class AttendanceController extends Controller
     }
 
     /**
+     * Import attendance records from a CSV or Excel file.
+     */
+    public function import(Request $request): RedirectResponse
+    {
+        $this->ensureHr($request);
+
+        $request->validate([
+            'file' => ['required', 'file', 'extensions:csv,xls', 'max:5120'],
+        ]);
+
+        $file = $request->file('file');
+        $extension = Str::lower($file->getClientOriginalExtension());
+
+        $rows = $extension === 'csv'
+            ? $this->parseCsvRows($file->getRealPath())
+            : $this->parseXlsRows($file->get());
+
+        if ($rows === []) {
+            throw ValidationException::withMessages([
+                'file' => __('The uploaded file is empty.'),
+            ]);
+        }
+
+        [$entries, $errors] = $this->prepareImportEntries($rows);
+
+        if ($entries === []) {
+            $details = implode(' ', array_slice($errors, 0, 5));
+
+            throw ValidationException::withMessages([
+                'file' => trim(__('No attendance records were imported.').' '.$details),
+            ]);
+        }
+
+        DB::transaction(function () use ($entries): void {
+            foreach ($entries as $entry) {
+                $attendance = Attendance::query()
+                    ->where('users_id', $entry['users_id'])
+                    ->whereDate('date', $entry['date'])
+                    ->first();
+
+                if ($attendance === null) {
+                    Attendance::query()->create($entry);
+
+                    continue;
+                }
+
+                $attendance->update([
+                    'clock_in' => $entry['clock_in'],
+                    'clock_out' => $entry['clock_out'],
+                    'status' => $entry['status'],
+                ]);
+            }
+        });
+
+        $message = __('Imported :count attendance record(s).', ['count' => count($entries)]);
+
+        if ($errors !== []) {
+            $message .= ' '.__('Skipped :count row(s): ', ['count' => count($errors)]).implode(' ', array_slice($errors, 0, 3));
+        }
+
+        Inertia::flash('toast', [
+            'type' => $errors === [] ? 'success' : 'warning',
+            'message' => $message,
+        ]);
+
+        return back();
+    }
+
+    /**
      * Clock the authenticated user in for today.
      */
     public function clockIn(Request $request): RedirectResponse
@@ -203,6 +272,379 @@ class AttendanceController extends Controller
         }
 
         return [$query, $isHr, $selectedUserId];
+    }
+
+    /**
+     * Abort unless the authenticated user has the HR role.
+     */
+    private function ensureHr(Request $request): void
+    {
+        abort_unless($request->user()?->role === Role::Hr, 403);
+    }
+
+    /**
+     * Map raw import rows to attendance entries and per-row errors.
+     *
+     * @param  array<int, array<int, string>>  $rows
+     * @return array{0: array<int, array{users_id: int, date: string, clock_in: string, clock_out: string|null, status: AttendanceStatus}>, 1: array<int, string>}
+     */
+    private function prepareImportEntries(array $rows): array
+    {
+        $header = array_shift($rows);
+        $fieldIndexes = $this->mapImportHeader($header);
+
+        if (! isset($fieldIndexes['date'], $fieldIndexes['clock_in'])
+            || (! isset($fieldIndexes['user']) && ! isset($fieldIndexes['email']))) {
+            throw ValidationException::withMessages([
+                'file' => __('The file must include Date, Clock in, and User (or Email) columns.'),
+            ]);
+        }
+
+        $users = User::query()->get(['id', 'name', 'email']);
+        $usersByEmail = $users->keyBy(fn (User $user): string => Str::lower($user->email));
+        $usersByName = $users->groupBy(fn (User $user): string => Str::lower($user->name));
+
+        $entries = [];
+        $errors = [];
+
+        foreach ($rows as $index => $row) {
+            $rowNumber = $index + 2;
+            $value = function (string $field) use ($row, $fieldIndexes): string {
+                $column = $fieldIndexes[$field] ?? null;
+
+                return $column === null
+                    ? ''
+                    : $this->cleanImportValue($row[$column] ?? '');
+            };
+
+            $date = $this->parseImportDate($value('date'));
+
+            if ($date === null) {
+                $errors[] = __('Row :row: invalid date.', ['row' => $rowNumber]);
+
+                continue;
+            }
+
+            $clockIn = $this->parseImportTime($value('clock_in'));
+
+            if ($clockIn === null) {
+                $errors[] = __('Row :row: invalid clock in time.', ['row' => $rowNumber]);
+
+                continue;
+            }
+
+            $clockOutValue = $value('clock_out');
+            $clockOut = $clockOutValue === '' ? null : $this->parseImportTime($clockOutValue);
+
+            if ($clockOutValue !== '' && $clockOut === null) {
+                $errors[] = __('Row :row: invalid clock out time.', ['row' => $rowNumber]);
+
+                continue;
+            }
+
+            $status = $this->parseImportStatus($value('status'), $clockIn);
+
+            if ($status === null) {
+                $errors[] = __('Row :row: invalid status.', ['row' => $rowNumber]);
+
+                continue;
+            }
+
+            $email = $value('email');
+            $name = $value('user');
+            $user = $email !== ''
+                ? $usersByEmail->get(Str::lower($email))
+                : null;
+
+            if ($user === null && $name !== '') {
+                $matches = $usersByName->get(Str::lower($name), collect());
+
+                if ($matches->count() > 1) {
+                    $errors[] = __('Row :row: multiple users match ":name".', [
+                        'row' => $rowNumber,
+                        'name' => $name,
+                    ]);
+
+                    continue;
+                }
+
+                $user = $matches->first();
+            }
+
+            if ($user === null) {
+                $errors[] = __('Row :row: user ":user" not found.', [
+                    'row' => $rowNumber,
+                    'user' => $email !== '' ? $email : $name,
+                ]);
+
+                continue;
+            }
+
+            $entries[] = [
+                'users_id' => $user->id,
+                'date' => $date,
+                'clock_in' => $clockIn,
+                'clock_out' => $clockOut,
+                'status' => $status,
+            ];
+        }
+
+        return [$entries, $errors];
+    }
+
+    /**
+     * Map normalized header names to field keys.
+     *
+     * @param  array<int, string>  $header
+     * @return array<string, int>
+     */
+    private function mapImportHeader(array $header): array
+    {
+        $aliases = [
+            'date' => 'date',
+            'user' => 'user',
+            'name' => 'user',
+            'user name' => 'user',
+            'employee' => 'user',
+            'employee name' => 'user',
+            'email' => 'email',
+            'user email' => 'email',
+            'employee email' => 'email',
+            'clock in' => 'clock_in',
+            'clockin' => 'clock_in',
+            'in' => 'clock_in',
+            'clock out' => 'clock_out',
+            'clockout' => 'clock_out',
+            'out' => 'clock_out',
+            'status' => 'status',
+        ];
+
+        $fieldIndexes = [];
+
+        foreach ($header as $index => $heading) {
+            $normalized = trim((string) preg_replace(
+                '/[\s_\-]+/',
+                ' ',
+                Str::lower(trim($heading)),
+            ));
+            $field = $aliases[$normalized] ?? null;
+
+            if ($field !== null && ! isset($fieldIndexes[$field])) {
+                $fieldIndexes[$field] = $index;
+            }
+        }
+
+        return $fieldIndexes;
+    }
+
+    /**
+     * Normalize an imported cell value.
+     */
+    private function cleanImportValue(string $value): string
+    {
+        $value = trim($value);
+
+        if (preg_match("/^'[=+\\-@]/", $value) === 1) {
+            return substr($value, 1);
+        }
+
+        return $value;
+    }
+
+    /**
+     * Parse an imported date into the database date format.
+     */
+    private function parseImportDate(string $value): ?string
+    {
+        foreach (['Y-m-d', 'd/m/Y', 'Y/m/d'] as $format) {
+            $date = Carbon::createFromFormat('!'.$format, $value);
+
+            if ($date instanceof Carbon && $date->format($format) === $value) {
+                return $date->toDateString();
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Parse an imported time into the database time format.
+     */
+    private function parseImportTime(string $value): ?string
+    {
+        $value = trim($value);
+
+        if (preg_match('/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/', $value, $matches) === 1) {
+            $hour = (int) $matches[1];
+            $minute = (int) $matches[2];
+            $second = isset($matches[3]) ? (int) $matches[3] : 0;
+
+            if ($hour > 23 || $minute > 59 || $second > 59) {
+                return null;
+            }
+
+            return sprintf('%02d:%02d:%02d', $hour, $minute, $second);
+        }
+
+        if (is_numeric($value) && (float) $value >= 0 && (float) $value < 1) {
+            $seconds = (int) round((float) $value * 86400);
+
+            return sprintf(
+                '%02d:%02d:%02d',
+                intdiv($seconds, 3600),
+                intdiv($seconds % 3600, 60),
+                $seconds % 60,
+            );
+        }
+
+        return null;
+    }
+
+    /**
+     * Parse an imported attendance status, deriving it when omitted.
+     */
+    private function parseImportStatus(string $value, string $clockIn): ?AttendanceStatus
+    {
+        $normalized = Str::lower(trim(str_replace(['_', '-'], ' ', $value)));
+        $normalized = trim((string) preg_replace('/\s+/', ' ', $normalized));
+
+        if ($normalized === '') {
+            return Attendance::statusForClockIn($clockIn);
+        }
+
+        return match ($normalized) {
+            'late' => AttendanceStatus::Late,
+            'on time', 'ontime' => AttendanceStatus::OnTime,
+            default => null,
+        };
+    }
+
+    /**
+     * Read rows from a CSV file.
+     *
+     * @return array<int, array<int, string>>
+     */
+    private function parseCsvRows(string $path): array
+    {
+        $handle = fopen($path, 'rb');
+
+        if ($handle === false) {
+            throw ValidationException::withMessages([
+                'file' => __('The uploaded file could not be read.'),
+            ]);
+        }
+
+        $delimiter = ',';
+        $firstLine = fgets($handle);
+
+        if ($firstLine !== false) {
+            $comma = substr_count($firstLine, ',');
+            $semicolon = substr_count($firstLine, ';');
+            $tab = substr_count($firstLine, "\t");
+
+            if ($semicolon > $comma && $semicolon >= $tab) {
+                $delimiter = ';';
+            } elseif ($tab > $comma && $tab > $semicolon) {
+                $delimiter = "\t";
+            }
+
+            rewind($handle);
+        }
+
+        $rows = [];
+
+        while (($row = fgetcsv($handle, 0, $delimiter, '"', '')) !== false) {
+            $row = array_map(fn (?string $value): string => trim((string) $value), $row);
+
+            if (implode('', $row) === '') {
+                continue;
+            }
+
+            if ($rows === []) {
+                $row[0] = preg_replace('/^\xEF\xBB\xBF/', '', $row[0]) ?? $row[0];
+            }
+
+            $rows[] = $row;
+        }
+
+        fclose($handle);
+
+        return $rows;
+    }
+
+    /**
+     * Read rows from an Excel 2003 XML spreadsheet.
+     *
+     * @return array<int, array<int, string>>
+     */
+    private function parseXlsRows(string $content): array
+    {
+        if (stripos($content, '<!DOCTYPE') !== false || stripos($content, '<!ENTITY') !== false) {
+            throw ValidationException::withMessages([
+                'file' => __('The XLS file is not a valid Excel spreadsheet.'),
+            ]);
+        }
+
+        $previousUseErrors = libxml_use_internal_errors(true);
+        $spreadsheet = simplexml_load_string(
+            $content,
+            SimpleXMLElement::class,
+            LIBXML_NONET | LIBXML_NOCDATA,
+        );
+        libxml_clear_errors();
+        libxml_use_internal_errors($previousUseErrors);
+
+        if (! $spreadsheet instanceof SimpleXMLElement) {
+            throw ValidationException::withMessages([
+                'file' => __('The XLS file is not a valid Excel spreadsheet.'),
+            ]);
+        }
+
+        $namespace = 'urn:schemas-microsoft-com:office:spreadsheet';
+        $spreadsheet->registerXPathNamespace('ss', $namespace);
+        $worksheets = $spreadsheet->xpath('//ss:Worksheet');
+        $worksheet = $worksheets[0] ?? null;
+
+        if (! $worksheet instanceof SimpleXMLElement) {
+            throw ValidationException::withMessages([
+                'file' => __('The XLS file does not contain a worksheet.'),
+            ]);
+        }
+
+        $table = $worksheet->children($namespace)->Table;
+
+        if (! $table instanceof SimpleXMLElement) {
+            throw ValidationException::withMessages([
+                'file' => __('The XLS file does not contain any rows.'),
+            ]);
+        }
+
+        $rows = [];
+
+        foreach ($table->children($namespace)->Row as $rowNode) {
+            $cells = [];
+            $position = 0;
+
+            foreach ($rowNode->children($namespace)->Cell as $cell) {
+                $index = $cell->attributes($namespace)['Index'] ?? null;
+
+                if ($index !== null && (int) $index > 0) {
+                    $position = (int) $index - 1;
+                }
+
+                $cells[$position] = trim((string) $cell->children($namespace)->Data);
+                $position++;
+            }
+
+            if ($cells === []) {
+                continue;
+            }
+
+            ksort($cells);
+            $rows[] = array_values($cells);
+        }
+
+        return $rows;
     }
 
     /**

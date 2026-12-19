@@ -1,5 +1,13 @@
-import { Head, Link, router } from '@inertiajs/react';
-import { ArrowLeft, ChevronLeft, ChevronRight, Download } from 'lucide-react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
+import {
+    ArrowLeft,
+    ChevronLeft,
+    ChevronRight,
+    Download,
+    Upload,
+} from 'lucide-react';
+import { useState } from 'react';
+import type { FormEvent } from 'react';
 import AttendanceStatusBadge, {
     type AttendanceStatus,
 } from '@/components/attendance-status-badge';
@@ -12,6 +20,15 @@ import {
     CardHeader,
     CardTitle,
 } from '@/components/ui/card';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
     Select,
@@ -20,9 +37,11 @@ import {
     SelectTrigger,
     SelectValue,
 } from '@/components/ui/select';
+import { Spinner } from '@/components/ui/spinner';
 import { dashboard } from '@/routes';
 import {
     exportMethod as attendanceExport,
+    importMethod as attendanceImport,
     log as attendanceLog,
 } from '@/routes/attendance';
 
@@ -86,6 +105,9 @@ export default function AttendanceLog({
     users,
     filters,
 }: Props) {
+    const [importOpen, setImportOpen] = useState(false);
+    const importForm = useForm({ file: null as File | null });
+
     const handleUserFilterChange = (value: string) => {
         router.get(
             attendanceLog.url(),
@@ -96,6 +118,28 @@ export default function AttendanceLog({
                 replace: true,
             },
         );
+    };
+
+    const handleImportDialogChange = (open: boolean) => {
+        setImportOpen(open);
+
+        if (!open) {
+            importForm.reset();
+            importForm.clearErrors();
+        }
+    };
+
+    const handleImportSubmit = (event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+
+        importForm.post(attendanceImport.url(), {
+            forceFormData: true,
+            preserveScroll: true,
+            onSuccess: () => {
+                importForm.reset();
+                setImportOpen(false);
+            },
+        });
     };
 
     const exportUrl = (format: 'csv' | 'xls') =>
@@ -191,39 +235,52 @@ export default function AttendanceLog({
                                     </div>
                                 )}
 
-                                <div className="flex flex-col gap-1.5">
-                                    <span className="text-xs text-muted-foreground">
-                                        Export
-                                    </span>
-                                    <div className="flex items-center gap-2">
-                                        <Button
-                                            variant="outline"
-                                            size="sm"
-                                            asChild
-                                        >
-                                            <a
-                                                href={exportUrl('csv')}
-                                                download
+                                {isHr && (
+                                    <div className="flex flex-col gap-1.5">
+                                        <span className="text-xs text-muted-foreground">
+                                            Import / Export
+                                        </span>
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <Button
+                                                variant="outline"
+                                                size="sm"
+                                                type="button"
+                                                onClick={() =>
+                                                    setImportOpen(true)
+                                                }
                                             >
-                                                <Download />
-                                                Export CSV
-                                            </a>
-                                        </Button>
-                                        <Button
-                                            variant="outline"
-                                            size="sm"
-                                            asChild
-                                        >
-                                            <a
-                                                href={exportUrl('xls')}
-                                                download
+                                                <Upload />
+                                                Import
+                                            </Button>
+                                            <Button
+                                                variant="outline"
+                                                size="sm"
+                                                asChild
                                             >
-                                                <Download />
-                                                Export XLS
-                                            </a>
-                                        </Button>
+                                                <a
+                                                    href={exportUrl('csv')}
+                                                    download
+                                                >
+                                                    <Download />
+                                                    Export CSV
+                                                </a>
+                                            </Button>
+                                            <Button
+                                                variant="outline"
+                                                size="sm"
+                                                asChild
+                                            >
+                                                <a
+                                                    href={exportUrl('xls')}
+                                                    download
+                                                >
+                                                    <Download />
+                                                    Export XLS
+                                                </a>
+                                            </Button>
+                                        </div>
                                     </div>
-                                </div>
+                                )}
                             </div>
                         </div>
                     </CardHeader>
@@ -385,6 +442,83 @@ export default function AttendanceLog({
                     </CardContent>
                 </Card>
             </div>
+
+            <Dialog
+                open={importOpen}
+                onOpenChange={handleImportDialogChange}
+            >
+                <DialogContent>
+                    <form
+                        onSubmit={handleImportSubmit}
+                        className="grid gap-4"
+                    >
+                        <DialogHeader>
+                            <DialogTitle>Import attendance</DialogTitle>
+                            <DialogDescription>
+                                Upload a CSV or XLS file to create or update
+                                attendance records.
+                            </DialogDescription>
+                        </DialogHeader>
+
+                        <div className="grid gap-2">
+                            <Label htmlFor="attendance-import-file">
+                                Attendance file
+                            </Label>
+                            <Input
+                                id="attendance-import-file"
+                                type="file"
+                                accept=".csv,.xls"
+                                onChange={(event) =>
+                                    importForm.setData(
+                                        'file',
+                                        event.target.files?.[0] ?? null,
+                                    )
+                                }
+                            />
+                            <p className="text-xs text-muted-foreground">
+                                Required columns: Date, Clock in, and User (or
+                                Email). Optional columns: Clock out, Status.
+                            </p>
+                        </div>
+
+                        {importForm.errors.file && (
+                            <p
+                                role="alert"
+                                className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+                            >
+                                {importForm.errors.file}
+                            </p>
+                        )}
+
+                        <DialogFooter>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                disabled={importForm.processing}
+                                onClick={() =>
+                                    handleImportDialogChange(false)
+                                }
+                            >
+                                Cancel
+                            </Button>
+                            <Button
+                                type="submit"
+                                disabled={
+                                    importForm.processing ||
+                                    !importForm.data.file
+                                }
+                            >
+                                {importForm.processing ? (
+                                    <Spinner />
+                                ) : (
+                                    <Upload />
+                                )}
+                                Import
+                            </Button>
+                        </DialogFooter>
+                    </form>
+                </DialogContent>
+            </Dialog>
         </>
     );
 }

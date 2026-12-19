@@ -1,0 +1,268 @@
+# Attendance App
+
+A Laravel + Inertia + React attendance web application for clocking in and out, reviewing attendance history, and importing/exporting recap spreadsheets.
+
+## Features
+
+- **Clock in / clock out** once per day, with automatic **On time** / **Late** status.
+- **Dashboard** with today's attendance and the five most recent previous records.
+- **Attendance log** with pagination and status badges.
+- **Roles**:
+  - `employee` — sees only their own attendance.
+  - `hr` — sees all users, can filter by user, import files, and export reports.
+- **Spreadsheet import** (CSV or Excel 2003 XML `.xls`) for attendance recorded before the web app existed.
+- **Spreadsheet export** (CSV or Excel 2003 XML `.xls`) from the attendance log.
+- **Authentication** via Laravel Fortify: login, registration, password reset, email verification, two-factor authentication, and passkeys.
+
+## Tech Stack
+
+| Layer | Technology |
+| --- | --- |
+| Backend | PHP 8.3+ (project target: PHP 8.5), Laravel 13 |
+| Auth | Laravel Fortify |
+| Frontend | Inertia.js v3, React 19, TypeScript |
+| Styling | Tailwind CSS v4, Radix UI, shadcn-style components |
+| Build | Vite (vite-plus) |
+| Routing helpers | Laravel Wayfinder |
+| Tests | Pest 5 |
+| Static analysis | Larastan / PHPStan |
+| Formatting | Laravel Pint |
+
+## Requirements
+
+- PHP 8.3 or newer with the usual Laravel extensions
+- Composer
+- Node.js and npm
+
+The default database is SQLite. To use MySQL or PostgreSQL, update the `DB_*` values in `.env` and run the migrations again.
+
+## Getting Started
+
+### Quick setup
+
+```bash
+composer run setup
+```
+
+This installs dependencies, creates `.env`, generates the app key, migrates the database, installs npm packages, and builds the frontend.
+
+### Manual setup
+
+```bash
+composer install
+cp .env.example .env
+php artisan key:generate
+
+# SQLite only: make sure the database file exists
+touch database/database.sqlite
+
+php artisan migrate --seed
+npm install
+```
+
+Then start the application:
+
+```bash
+composer run dev
+```
+
+`composer run dev` runs the Laravel server, queue listener, Vite, and (on platforms with `pcntl`) the log viewer together. Alternatively, run the pieces yourself:
+
+```bash
+php artisan serve
+npm run dev
+```
+
+The app is available at the URL configured in `APP_URL` (default `http://localhost:8000`).
+
+### Seed accounts
+
+`php artisan migrate --seed` creates:
+
+| Role | Email | Password |
+| --- | --- | --- |
+| HR | `hr@example.com` | `password` |
+| Employee | `employee1@example.com` | `password` |
+| Employee | `employee2@example.com` | `password` |
+
+Registration is enabled. New users are created with the `employee` role. To promote a user to HR:
+
+```bash
+php artisan tinker --execute 'App\Models\User::where("email", "user@example.com")->update(["role" => "hr"]);'
+```
+
+> Email verification is required for the attendance routes. In local development `MAIL_MAILER=log`, so verification and password-reset links are written to `storage/logs/laravel.log`. Seeded users are already verified.
+
+## Usage
+
+### Clock in / out
+
+Open **Clock In & Clock Out** from the sidebar. A user can clock in once per calendar day and clock out once after clocking in. The clock-in status is derived server-side:
+
+- Clock in at or before `08:00:00` → **On time**
+- Clock in after `08:00:00` → **Late**
+
+The cutoff is `Attendance::LATE_AFTER` in `app/Models/Attendance.php`. Times use the application timezone, which is currently `UTC` in `config/app.php`.
+
+### Attendance log
+
+Open **Attendance Log** from the sidebar. Records are paginated 10 per page, newest first.
+
+- Employees see only their own records.
+- HR sees every record and can filter by user.
+
+### Export (HR only)
+
+The attendance log offers **Export CSV** and **Export XLS**, honoring the active user filter:
+
+| Format | Details |
+| --- | --- |
+| CSV | UTF-8 with BOM, spreadsheet-formula injection protection |
+| XLS | Excel 2003 XML spreadsheet (`.xls`) |
+
+Columns: `Date`, `User`, `Role`, `Clock in`, `Clock out`, `Status`.
+
+### Import (HR only)
+
+Use **Import** on the attendance log to upload a `.csv` or `.xls` file (max 5 MB).
+
+Required columns:
+
+- `Date`
+- `Clock in`
+- `User` **or** `Email`
+
+Optional columns: `Clock out`, `Status`.
+
+Header names are case-insensitive and tolerate spaces, underscores, and hyphens. Accepted aliases include:
+
+- Date: `Date`
+- User: `User`, `Name`, `User Name`, `Employee`, `Employee Name`
+- Email: `Email`, `User Email`, `Employee Email`
+- Clock in: `Clock in`, `Clockin`, `In`
+- Clock out: `Clock out`, `Clockout`, `Out`
+- Status: `Status`
+
+Value formats:
+
+- **Dates:** `YYYY-MM-DD`, `DD/MM/YYYY`, or `YYYY/MM/DD`
+- **Times:** `HH:MM`, `HH:MM:SS`, or an Excel fractional-day value (for example `0.3333`)
+- **Status:** `late`, `on time`, `ontime`, or blank (derived from the clock-in time)
+
+Import behavior:
+
+- Users are matched by email first, then by unique name. Ambiguous or unknown users are skipped.
+- A record for the same user and date is updated instead of duplicated.
+- Invalid rows are skipped and reported. If no rows are valid, the import fails with a validation error.
+- Only Excel 2003 XML spreadsheets are supported for `.xls`. Binary `.xls` and `.xlsx` files are not supported — save the file as CSV instead.
+
+## Routes
+
+| Method | URI | Name | Access |
+| --- | --- | --- | --- |
+| GET | `/` | `home` | Public |
+| GET | `/dashboard` | `dashboard` | Authenticated, verified |
+| GET | `/attendance` | `attendance.index` | Authenticated, verified |
+| POST | `/attendance/clock-in` | `attendance.clock-in` | Authenticated, verified |
+| POST | `/attendance/clock-out` | `attendance.clock-out` | Authenticated, verified |
+| GET | `/attendance/log` | `attendance.log` | Authenticated, verified |
+| POST | `/attendance/import` | `attendance.import` | HR |
+| GET | `/attendance/export/{csv\|xls}` | `attendance.export` | HR |
+| GET | `/settings/profile` | `profile.edit` | Authenticated |
+| GET | `/settings/security` | `security.edit` | Authenticated, password confirmed |
+| GET | `/settings/appearance` | `appearance.edit` | Authenticated, verified |
+
+## Data Model
+
+### `users`
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | bigint, PK | |
+| `name` | string | |
+| `email` | string, unique | |
+| `email_verified_at` | timestamp, nullable | |
+| `password` | string | Hashed |
+| `role` | string(20) | `employee` (default) or `hr` |
+| `two_factor_*` | various, nullable | Fortify two-factor columns |
+| timestamps | | |
+
+### `attendance`
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | bigint, PK | |
+| `users_id` | bigint, FK | References `users.id`, cascades on delete |
+| `date` | date | Unique per user |
+| `clock_in` | time, nullable | |
+| `clock_out` | time, nullable | |
+| `status` | string(20) | `on_time` or `late` |
+| `created_at` | timestamp, nullable | |
+
+A unique index on `(users_id, date)` guarantees one attendance record per user per day.
+
+## Project Structure
+
+```text
+app/
+├── AttendanceStatus.php          # on_time / late enum
+├── Role.php                      # employee / hr enum
+├── Http/Controllers/
+│   ├── AttendanceController.php  # clock, log, import, export
+│   ├── DashboardController.php
+│   └── Settings/
+├── Models/
+│   ├── Attendance.php
+│   └── User.php
+database/
+├── factories/                    # UserFactory, AttendanceFactory
+├── migrations/
+├── seeders/DatabaseSeeder.php
+resources/js/
+├── pages/
+│   ├── attendance/clock.tsx
+│   ├── attendance/log.tsx
+│   └── dashboard.tsx
+routes/
+├── web.php
+└── settings.php
+tests/
+├── Feature/Http/Controllers/AttendanceControllerTest.php
+└── Feature/DashboardTest.php
+```
+
+## Development
+
+### Run checks
+
+```bash
+composer test          # Pint check + PHPStan + Pest
+composer run lint      # Pint (fix)
+npm run check          # frontend lint/format checks
+npm run check:fix      # frontend fixes
+npm run types:check    # TypeScript
+vendor/bin/pest        # tests only
+```
+
+### Run a single test
+
+```bash
+php artisan test --compact tests/Feature/Http/Controllers/AttendanceControllerTest.php
+php artisan test --compact --filter="clock out"
+```
+
+Tests use an in-memory SQLite database, as configured in `phpunit.xml`.
+
+### Frontend changes not appearing
+
+Rebuild the assets:
+
+```bash
+npm run build
+```
+
+Or keep Vite running with `npm run dev` / `composer run dev`.
+
+## License
+
+MIT

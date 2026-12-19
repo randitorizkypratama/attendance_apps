@@ -13,6 +13,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('attendance/export/{format}', [AttendanceController::class, 'export'])
         ->where('format', 'csv|xls')
         ->name('attendance.export');
+    Route::post('attendance/import', [AttendanceController::class, 'import'])->name('attendance.import');
     Route::post('attendance/clock-in', [AttendanceController::class, 'clockIn'])->name('attendance.clock-in');
     Route::post('attendance/clock-out', [AttendanceController::class, 'clockOut'])->name('attendance.clock-out');
 });
