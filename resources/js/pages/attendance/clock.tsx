@@ -141,10 +141,7 @@ export default function AttendanceClock({ today, attendance }: Props) {
                         )}
 
                         <div className="flex flex-col gap-3 sm:flex-row">
-                            <form
-                                onSubmit={handleClockIn}
-                                className="flex-1"
-                            >
+                            <form onSubmit={handleClockIn} className="flex-1">
                                 <Button
                                     type="submit"
                                     size="lg"
@@ -162,10 +159,7 @@ export default function AttendanceClock({ today, attendance }: Props) {
                                 </Button>
                             </form>
 
-                            <form
-                                onSubmit={handleClockOut}
-                                className="flex-1"
-                            >
+                            <form onSubmit={handleClockOut} className="flex-1">
                                 <Button
                                     type="submit"
                                     size="lg"

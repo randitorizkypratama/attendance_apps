@@ -224,10 +224,7 @@ export default function AttendanceLog({
                                                         value={String(user.id)}
                                                     >
                                                         {user.name} (
-                                                        {formatRole(
-                                                            user.role,
-                                                        )}
-                                                        )
+                                                        {formatRole(user.role)})
                                                     </SelectItem>
                                                 ))}
                                             </SelectContent>
@@ -390,9 +387,7 @@ export default function AttendanceLog({
                                             asChild
                                         >
                                             <Link
-                                                href={
-                                                    attendances.prev_page_url
-                                                }
+                                                href={attendances.prev_page_url}
                                                 preserveScroll
                                             >
                                                 <ChevronLeft />
@@ -417,9 +412,7 @@ export default function AttendanceLog({
                                             asChild
                                         >
                                             <Link
-                                                href={
-                                                    attendances.next_page_url
-                                                }
+                                                href={attendances.next_page_url}
                                                 preserveScroll
                                             >
                                                 Next
@@ -443,15 +436,9 @@ export default function AttendanceLog({
                 </Card>
             </div>
 
-            <Dialog
-                open={importOpen}
-                onOpenChange={handleImportDialogChange}
-            >
+            <Dialog open={importOpen} onOpenChange={handleImportDialogChange}>
                 <DialogContent>
-                    <form
-                        onSubmit={handleImportSubmit}
-                        className="grid gap-4"
-                    >
+                    <form onSubmit={handleImportSubmit} className="grid gap-4">
                         <DialogHeader>
                             <DialogTitle>Import attendance</DialogTitle>
                             <DialogDescription>
@@ -495,9 +482,7 @@ export default function AttendanceLog({
                                 type="button"
                                 variant="outline"
                                 disabled={importForm.processing}
-                                onClick={() =>
-                                    handleImportDialogChange(false)
-                                }
+                                onClick={() => handleImportDialogChange(false)}
                             >
                                 Cancel
                             </Button>

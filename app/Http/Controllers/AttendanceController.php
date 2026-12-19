@@ -125,9 +125,19 @@ class AttendanceController extends Controller
         $file = $request->file('file');
         $extension = Str::lower($file->getClientOriginalExtension());
 
-        $rows = $extension === 'csv'
-            ? $this->parseCsvRows($file->getRealPath())
-            : $this->parseXlsRows($file->get());
+        if ($extension === 'csv') {
+            $rows = $this->parseCsvRows($file->getRealPath());
+        } else {
+            $content = $file->get();
+
+            if ($content === false) {
+                throw ValidationException::withMessages([
+                    'file' => __('The uploaded file could not be read.'),
+                ]);
+            }
+
+            $rows = $this->parseXlsRows($content);
+        }
 
         if ($rows === []) {
             throw ValidationException::withMessages([

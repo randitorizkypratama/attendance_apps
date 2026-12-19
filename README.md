@@ -8,59 +8,81 @@ A Laravel + Inertia + React attendance web application for clocking in and out, 
 - **Dashboard** with today's attendance and the five most recent previous records.
 - **Attendance log** with pagination and status badges.
 - **Roles**:
-  - `employee` — sees only their own attendance.
-  - `hr` — sees all users, can filter by user, import files, and export reports.
+    - `employee` — sees only their own attendance.
+    - `hr` — sees all users, can filter by user, import files, and export reports.
 - **Spreadsheet import** (CSV or Excel 2003 XML `.xls`) for attendance recorded before the web app existed.
 - **Spreadsheet export** (CSV or Excel 2003 XML `.xls`) from the attendance log.
 - **Authentication** via Laravel Fortify: login, registration, password reset, email verification, two-factor authentication, and passkeys.
 
 ## Tech Stack
 
-| Layer | Technology |
-| --- | --- |
-| Backend | PHP 8.3+ (project target: PHP 8.5), Laravel 13 |
-| Auth | Laravel Fortify |
-| Frontend | Inertia.js v3, React 19, TypeScript |
-| Styling | Tailwind CSS v4, Radix UI, shadcn-style components |
-| Build | Vite (vite-plus) |
-| Routing helpers | Laravel Wayfinder |
-| Tests | Pest 5 |
-| Static analysis | Larastan / PHPStan |
-| Formatting | Laravel Pint |
+| Layer           | Technology                                         |
+| --------------- | -------------------------------------------------- |
+| Backend         | PHP 8.3+ (project target: PHP 8.5), Laravel 13     |
+| Auth            | Laravel Fortify                                    |
+| Frontend        | Inertia.js v3, React 19, TypeScript                |
+| Styling         | Tailwind CSS v4, Radix UI, shadcn-style components |
+| Build           | Vite (vite-plus)                                   |
+| Routing helpers | Laravel Wayfinder                                  |
+| Tests           | Pest 5                                             |
+| Static analysis | Larastan / PHPStan                                 |
+| Formatting      | Laravel Pint                                       |
 
 ## Requirements
 
-- PHP 8.3 or newer with the usual Laravel extensions
+- PHP 8.3 or newer with the usual Laravel extensions (this project is developed on PHP 8.5)
 - Composer
-- Node.js and npm
-
-The default database is SQLite. The current local `.env` uses MySQL (`DB_CONNECTION=mysql`, database `attendance`). To use MySQL or PostgreSQL, update the `DB_*` values in `.env` and run the migrations again.
+- Node.js 22.18+, 24.11+, or 26+ and npm (required by vite-plus)
+- A database: SQLite is used out of the box; MySQL/MariaDB or PostgreSQL are optional
 
 ## Getting Started
+
+These steps assume a fresh clone with no `.env` file.
 
 ### Quick setup
 
 ```bash
 composer run setup
+php artisan db:seed
 ```
 
-This installs dependencies, creates `.env`, generates the app key, migrates the database, installs npm packages, and builds the frontend.
+`composer run setup` installs PHP and JavaScript dependencies, creates `.env` from `.env.example` (if missing), generates the app key, runs the migrations (Laravel creates the SQLite file automatically when needed), and builds the frontend. It does **not** seed sample users, so run `php artisan db:seed` once to create the accounts below.
 
 ### Manual setup
+
+macOS / Linux:
 
 ```bash
 composer install
 cp .env.example .env
 php artisan key:generate
-
-# SQLite only: make sure the database file exists
-touch database/database.sqlite
-
 php artisan migrate --seed
 npm install
 ```
 
-Then start the application:
+Windows PowerShell:
+
+```powershell
+composer install
+Copy-Item .env.example .env
+php artisan key:generate
+php artisan migrate --seed
+npm install
+```
+
+Windows Command Prompt:
+
+```bat
+composer install
+copy .env.example .env
+php artisan key:generate
+php artisan migrate --seed
+npm install
+```
+
+If Laravel asks whether to create the SQLite database, answer **yes**. `npm install` must finish before the frontend can be served.
+
+### Start the app
 
 ```bash
 composer run dev
@@ -73,22 +95,48 @@ php artisan serve
 npm run dev
 ```
 
-The app is available at the URL configured in `APP_URL` (default `http://localhost:8000`).
+Open the URL printed by `php artisan serve` (by default `http://127.0.0.1:8000`) or the `APP_URL` configured in `.env`.
+
+### Using MySQL instead of SQLite
+
+A fresh clone uses SQLite from `.env.example`. To use MySQL/MariaDB:
+
+1. Create an empty database, for example `attendance`.
+2. Update `.env`:
+
+```dotenv
+DB_CONNECTION=mysql
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_DATABASE=attendance
+DB_USERNAME=root
+DB_PASSWORD=
+```
+
+3. Run the migrations and seeds:
+
+```bash
+php artisan migrate --seed
+```
+
+`composer run setup` leaves an existing `.env` untouched, so it is safe to change the database settings before or after setup.
 
 ### Seed accounts
 
-`php artisan migrate --seed` creates:
+`php artisan migrate --seed` (or `php artisan db:seed` when the database already exists) creates:
 
-| Role | Email | Password |
-| --- | --- | --- |
-| HR | `hr@example.com` | `password` |
+| Role     | Email                   | Password   |
+| -------- | ----------------------- | ---------- |
+| HR       | `hr@example.com`        | `password` |
 | Employee | `employee1@example.com` | `password` |
 | Employee | `employee2@example.com` | `password` |
+
+> The seeder uses fixed email addresses, so run it only once on an empty database. Running it again fails on the unique email constraint. To reset everything, use `php artisan migrate:fresh --seed` (this drops all tables and data).
 
 Registration is enabled. New users are created with the `employee` role. To promote a user to HR:
 
 ```bash
-php artisan tinker --execute 'App\Models\User::where("email", "user@example.com")->update(["role" => "hr"]);'
+php artisan tinker --execute "App\Models\User::where('email', 'user@example.com')->update(['role' => 'hr']);"
 ```
 
 > Email verification is required for the attendance routes. In local development `MAIL_MAILER=log`, so verification and password-reset links are written to `storage/logs/laravel.log`. Seeded users are already verified.
@@ -115,10 +163,10 @@ Open **Attendance Log** from the sidebar. Records are paginated 10 per page, new
 
 The attendance log offers **Export CSV** and **Export XLS**, honoring the active user filter:
 
-| Format | Details |
-| --- | --- |
-| CSV | UTF-8 with BOM, spreadsheet-formula injection protection |
-| XLS | Excel 2003 XML spreadsheet (`.xls`) |
+| Format | Details                                                  |
+| ------ | -------------------------------------------------------- |
+| CSV    | UTF-8 with BOM, spreadsheet-formula injection protection |
+| XLS    | Excel 2003 XML spreadsheet (`.xls`)                      |
 
 Columns: `Date`, `User`, `Role`, `Clock in`, `Clock out`, `Status`.
 
@@ -158,46 +206,46 @@ Import behavior:
 
 ## Routes
 
-| Method | URI | Name | Access |
-| --- | --- | --- | --- |
-| GET | `/` | `home` | Public |
-| GET | `/dashboard` | `dashboard` | Authenticated, verified |
-| GET | `/attendance` | `attendance.index` | Authenticated, verified |
-| POST | `/attendance/clock-in` | `attendance.clock-in` | Authenticated, verified |
-| POST | `/attendance/clock-out` | `attendance.clock-out` | Authenticated, verified |
-| GET | `/attendance/log` | `attendance.log` | Authenticated, verified |
-| POST | `/attendance/import` | `attendance.import` | HR |
-| GET | `/attendance/export/{csv\|xls}` | `attendance.export` | HR |
-| GET | `/settings/profile` | `profile.edit` | Authenticated |
-| GET | `/settings/security` | `security.edit` | Authenticated, password confirmed |
-| GET | `/settings/appearance` | `appearance.edit` | Authenticated, verified |
+| Method | URI                             | Name                   | Access                            |
+| ------ | ------------------------------- | ---------------------- | --------------------------------- |
+| GET    | `/`                             | `home`                 | Public                            |
+| GET    | `/dashboard`                    | `dashboard`            | Authenticated, verified           |
+| GET    | `/attendance`                   | `attendance.index`     | Authenticated, verified           |
+| POST   | `/attendance/clock-in`          | `attendance.clock-in`  | Authenticated, verified           |
+| POST   | `/attendance/clock-out`         | `attendance.clock-out` | Authenticated, verified           |
+| GET    | `/attendance/log`               | `attendance.log`       | Authenticated, verified           |
+| POST   | `/attendance/import`            | `attendance.import`    | HR                                |
+| GET    | `/attendance/export/{csv\|xls}` | `attendance.export`    | HR                                |
+| GET    | `/settings/profile`             | `profile.edit`         | Authenticated                     |
+| GET    | `/settings/security`            | `security.edit`        | Authenticated, password confirmed |
+| GET    | `/settings/appearance`          | `appearance.edit`      | Authenticated, verified           |
 
 ## Data Model
 
 ### `users`
 
-| Column | Type | Notes |
-| --- | --- | --- |
-| `id` | bigint, PK | |
-| `name` | string | |
-| `email` | string, unique | |
-| `email_verified_at` | timestamp, nullable | |
-| `password` | string | Hashed |
-| `role` | string(20) | `employee` (default) or `hr` |
-| `two_factor_*` | various, nullable | Fortify two-factor columns |
-| timestamps | | |
+| Column              | Type                | Notes                        |
+| ------------------- | ------------------- | ---------------------------- |
+| `id`                | bigint, PK          |                              |
+| `name`              | string              |                              |
+| `email`             | string, unique      |                              |
+| `email_verified_at` | timestamp, nullable |                              |
+| `password`          | string              | Hashed                       |
+| `role`              | string(20)          | `employee` (default) or `hr` |
+| `two_factor_*`      | various, nullable   | Fortify two-factor columns   |
+| timestamps          |                     |                              |
 
 ### `attendance`
 
-| Column | Type | Notes |
-| --- | --- | --- |
-| `id` | bigint, PK | |
-| `users_id` | bigint, FK | References `users.id`, cascades on delete |
-| `date` | date | Unique per user |
-| `clock_in` | time, nullable | |
-| `clock_out` | time, nullable | |
-| `status` | string(20) | `on_time` or `late` |
-| `created_at` | timestamp, nullable | |
+| Column       | Type                | Notes                                     |
+| ------------ | ------------------- | ----------------------------------------- |
+| `id`         | bigint, PK          |                                           |
+| `users_id`   | bigint, FK          | References `users.id`, cascades on delete |
+| `date`       | date                | Unique per user                           |
+| `clock_in`   | time, nullable      |                                           |
+| `clock_out`  | time, nullable      |                                           |
+| `status`     | string(20)          | `on_time` or `late`                       |
+| `created_at` | timestamp, nullable |                                           |
 
 A unique index on `(users_id, date)` guarantees one attendance record per user per day.
 
@@ -215,10 +263,18 @@ The default output is `database/attendance.sql`. Choose a custom location with `
 php artisan attendance:export-database --path=database/backups/attendance.sql
 ```
 
-The command builds the dump dynamically from the live database connection (`SHOW CREATE TABLE` plus current rows); it does not contain hardcoded records. Restore the dump with a MySQL client:
+The command builds the dump dynamically from the live database connection (`SHOW CREATE TABLE` plus current rows); it does not contain hardcoded records. **It requires a MySQL/MariaDB connection** and does not work with the default SQLite database.
+
+Restore the dump with a MySQL client:
 
 ```bash
 mysql -u root -p attendance < database/attendance.sql
+```
+
+On Windows PowerShell, `<` redirection is not supported, so use:
+
+```powershell
+Get-Content database/attendance.sql | mysql -u root -p attendance
 ```
 
 ## Project Structure
@@ -285,6 +341,10 @@ npm run build
 ```
 
 Or keep Vite running with `npm run dev` / `composer run dev`.
+
+### Windows / PowerShell notes
+
+- If PowerShell refuses to run `npm` with `npm.ps1 cannot be loaded because running scripts is disabled`, use Command Prompt or call `npm.cmd` directly (for example `npm.cmd install` and `npm.cmd run dev`).
 
 ## License
 

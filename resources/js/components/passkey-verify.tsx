@@ -12,13 +12,8 @@ type Props = {
     separator?: string;
 };
 
-export default function PasskeyVerify({
-    routes,
-    label,
-    loadingLabel,
-    separator,
-}: Props = {}) {
-    const { verify, isLoading, error, isSupported } = usePasskeyVerify({
+export default function PasskeyVerify({ routes }: Props = {}) {
+    const { isSupported } = usePasskeyVerify({
         ...(routes && {
             routes: {
                 options: routes.options.url,
@@ -36,9 +31,7 @@ export default function PasskeyVerify({
 
     return (
         <>
-            <div className="relative my-6">
-                
-            </div>
+            <div className="relative my-6"></div>
         </>
     );
 }
