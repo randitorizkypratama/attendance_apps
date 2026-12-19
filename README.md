@@ -34,7 +34,7 @@ A Laravel + Inertia + React attendance web application for clocking in and out, 
 - Composer
 - Node.js and npm
 
-The default database is SQLite. To use MySQL or PostgreSQL, update the `DB_*` values in `.env` and run the migrations again.
+The default database is SQLite. The current local `.env` uses MySQL (`DB_CONNECTION=mysql`, database `attendance`). To use MySQL or PostgreSQL, update the `DB_*` values in `.env` and run the migrations again.
 
 ## Getting Started
 
@@ -201,12 +201,34 @@ Import behavior:
 
 A unique index on `(users_id, date)` guarantees one attendance record per user per day.
 
+## Database Export
+
+The configured database schema and live data for `users` and `attendance` can be exported to a SQL file with:
+
+```bash
+php artisan attendance:export-database
+```
+
+The default output is `database/attendance.sql`. Choose a custom location with `--path=`:
+
+```bash
+php artisan attendance:export-database --path=database/backups/attendance.sql
+```
+
+The command builds the dump dynamically from the live database connection (`SHOW CREATE TABLE` plus current rows); it does not contain hardcoded records. Restore the dump with a MySQL client:
+
+```bash
+mysql -u root -p attendance < database/attendance.sql
+```
+
 ## Project Structure
 
 ```text
 app/
 ├── AttendanceStatus.php          # on_time / late enum
 ├── Role.php                      # employee / hr enum
+├── Console/Commands/
+│   └── ExportAttendanceDatabase.php  # attendance:export-database
 ├── Http/Controllers/
 │   ├── AttendanceController.php  # clock, log, import, export
 │   ├── DashboardController.php
@@ -215,6 +237,7 @@ app/
 │   ├── Attendance.php
 │   └── User.php
 database/
+├── attendance.sql                # generated database export
 ├── factories/                    # UserFactory, AttendanceFactory
 ├── migrations/
 ├── seeders/DatabaseSeeder.php
